@@ -1,0 +1,138 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.gradle.userdev' version '7.1.38'
+}
+
+version = mod_version
+group = mod_group_id
+base { archivesName = mod_id }
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+repositories {
+    maven {
+        url = 'https://maven.createmod.net'
+        content { includeGroup 'com.simibubi.create' }
+    }
+}
+
+// The full Create distribution includes the matching Ponder, Flywheel and Registrate JARs.
+def createDist = configurations.create('createDist') {
+    canBeConsumed = false
+    transitive = false
+}
+def createVersion = '6.0.10-280'
+def createName = "create-${minecraft_version}"
+def localCreate = file(".gradle/deps/${createName}-${createVersion}.jar")
+// Build-time API inputs only. Never add these to runtimeClasspath, jarJar or checkLayouts.
+def nativeApis = files(providers.gradleProperty('deployerJar').orElse('.gradle/deps/deployer-1.4.0.jar'),
+        providers.gradleProperty('extraGaugeJar').orElse('.gradle/deps/extra-gauges-2.5.0.jar'))
+tasks.named('compileJava') {
+    doFirst {
+        if (nativeApis.files.size() != 2 || !nativeApis.files.every { it.isFile() })
+            throw new GradleException('Supply -PdeployerJar=<Deployer 1.4.0> -PextraGaugeJar=<Extra Gauges 2.5.0> (compile only)')
+    }
+}
+dependencies {
+    compileOnly nativeApis
+    implementation "net.neoforged:neoforge:${neo_version}"
+    add('createDist', localCreate.isFile() ? files(localCreate) : "com.simibubi.create:${createName}:${createVersion}@jar")
+    implementation files(createDist)
+    compileOnly files(providers.provider {
+        zipTree(createDist.singleFile).matching { include 'META-INF/jarjar/*.jar' }.files
+    })
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs.add('-proc:none')
+}
+
+jar {
+    from('LICENSE') { into 'META-INF' }
+    manifest.attributes('Implementation-Version': project.version)
+}
+
+// Standalone checks exercise the packaged classes with the Minecraft and Create libraries already on disk.
+sourceSets.test.compileClasspath += sourceSets.main.compileClasspath
+def baseCheck = sourceSets.main.compileClasspath.minus(nativeApis)
+// Without NeoForge's launcher the JVM rejects Catnip's override of final AbstractWidget.render.
+// Reproduce exactly Create's public-f rule on a private test-classpath copy, never in the mod jar.
+def widgetFixture = layout.buildDirectory.dir(!project.hasProperty('improveJar') ? 'layout-widget-fixture' :
+        project.hasProperty('fluidGaugeJar') ? 'layout-mixed-fixture' : 'layout-template-fixture')
+tasks.register('prepareWidgetFixture', JavaExec) {
+    dependsOn tasks.testClasses
+    classpath = files(sourceSets.test.output, sourceSets.main.output, baseCheck)
+    mainClass = 'dev.factorycontroller.WidgetFixture'
+    args widgetFixture.get().asFile.absolutePath
+    if (project.hasProperty('improveJar')) {
+        inputs.file(project.property('improveJar'))
+        args file(project.property('improveJar')).absolutePath
+        if (project.hasProperty('fluidGaugeJar')) {
+            inputs.file(project.property('fluidGaugeJar'))
+            args file(project.property('fluidGaugeJar')).absolutePath
+        }
+    }
+    outputs.dir widgetFixture
+}
+tasks.register('checkLayouts', JavaExec) {
+    dependsOn tasks.jar, tasks.testClasses, 'prepareWidgetFixture'
+    classpath = files(widgetFixture, tasks.jar.archiveFile, sourceSets.test.output, baseCheck)
+    // Optional upstream ABI check only. No bundled add-on and no extra production dependency.
+    if (project.hasProperty('fluidGaugeJar')) {
+        classpath += files(project.property('fluidGaugeJar'))
+        systemProperty 'checkFluidGauge', 'true'
+    }
+    if (project.hasProperty('checkSchematic')) {
+        systemProperty 'checkSchematic', file(project.property('checkSchematic')).absolutePath
+    }
+    if (project.hasProperty('improveJar')) {
+        classpath += files(project.property('improveJar'))
+        systemProperty 'checkImprove', 'true'
+    }
+    mainClass = 'dev.factorycontroller.LayoutCheck'
+    enableAssertions = true
+    workingDir = layout.buildDirectory.dir('layout-check').get().asFile
+    doFirst { workingDir.mkdirs() }
+}
+
+// No test substitutes or optional provider classes may enter the shipped module.
+tasks.register('checkNativePackaging') {
+    dependsOn tasks.jar
+    inputs.file(tasks.jar.archiveFile)
+    doLast {
+        new java.util.zip.ZipFile(tasks.jar.archiveFile.get().asFile).withCloseable { zip ->
+            def leaked = zip.entries().findAll { it.name.startsWith('net/liukrast/') || it.name.endsWith('.jar') ||
+                    it.name.contains('Fixture') || it.name.contains('TestHost') || it.name ==~ /.*Check(\$.*)?\.class/ }
+            if (leaked) throw new GradleException("Unexpected packaged files: ${leaked}")
+            ['factory_controller.client.mixins.json', 'dev/factorycontroller/NativeMixinGate.class',
+             'dev/factorycontroller/mixin/NativePanelHostMixin.class', 'dev/factorycontroller/mixin/NativePanelSubmitMixin.class'].each {
+                if (zip.getEntry(it) == null) throw new GradleException("Missing $it")
+            }
+        }
+    }
+}
+tasks.named('check') { dependsOn 'checkNativePackaging' }
+
+// This suite boots the registries in its own process and has no JUnit entry points.
+// Keep both `test` and `check` wired to the real, assertion-enabled test runner.
+tasks.named('test', Test) {
+    dependsOn 'checkLayouts'
+    failOnNoDiscoveredTests = false
+}
+
+tasks.register('sourceZip', Zip) {
+    archiveClassifier = 'source'
+    includeEmptyDirs = false
+    destinationDirectory = layout.buildDirectory.dir('distributions')
+    into('factory-controller') {
+        from 'LICENSE'
+        from 'gradlew', 'gradlew.bat', 'build.gradle', 'gradle.properties', 'settings.gradle', 'README.md', 'AGENTS.md', 'REVIEW-0.4.0.md', 'REVIEW-0.7.0.md', 'REVIEW-0.8.0.md', '.gitignore'
+        from('gradle/wrapper') { into 'gradle/wrapper' }
+        from('src') { into 'src' }
+    }
+}
+
+runs {
+    configureEach { workingDirectory project.layout.projectDirectory.dir('run'); modSource project.sourceSets.main }
+    client {}
+}

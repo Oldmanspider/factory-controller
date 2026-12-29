@@ -1,0 +1,10 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.factorycontroller.mixin",
+  "plugin": "dev.factorycontroller.NativeMixinGate",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": ["TemplateRegistryMixin", "PanelMoveMixin", "FluidPickerMixin"],
+  "client": ["FactoryPanelScreenMixin", "FluidPageMixin", "TemplatePageMixin", "NativePanelHostMixin", "NativePanelSubmitMixin", "NativeExpressionMixin"],
+  "injectors": { "defaultRequire": 1 }
+}
