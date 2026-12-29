@@ -1,0 +1,36 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+[[mods]]
+modId="factory_controller"
+version="${file.jarVersion}"
+displayName="Factory Controller"
+description='''Create factory terminals share persistent, server-run layouts and schematic item slots by logistics frequency.'''
+[[mixins]]
+config="factory_controller.client.mixins.json"
+[[dependencies.factory_controller]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1]"
+side="BOTH"
+[[dependencies.factory_controller]]
+modId="neoforge"
+type="required"
+versionRange="[21.1.228,21.2)"
+side="BOTH"
+[[dependencies.factory_controller]]
+modId="create"
+type="required"
+versionRange="[6.0.10,6.1)"
+ordering="AFTER"
+side="BOTH"
+[[dependencies.factory_controller]]
+modId="deployer"
+type="optional"
+ordering="AFTER"
+side="BOTH"
+[[dependencies.factory_controller]]
+modId="extra_gauges"
+type="optional"
+ordering="AFTER"
+side="BOTH"
